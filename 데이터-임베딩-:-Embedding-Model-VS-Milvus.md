@@ -6,20 +6,13 @@
 
 
 ## 1. Milvus
-사용에 고려했던 all-MiniLM-L6-v2 모델이 Milvus 내 라이브러리인 PyMilvus의 임베딩 모듈에 포함되어 있음. <br>
-즉, **자체 임베딩 기능**이 존재.
-
-### 방법
-1. Milvus 서버 설정 - 임베딩 라이브러리를 포함 <br>
-2. 텍스트를 던지면 Milvus 내부에서 알아서 벡터로 변환하고 저장
-
-<br>
-
-결론: Embedding Pipeline 기능을 통해 직접 모델 로드/관리 할 필요 없음.
+Milvus 내 라이브러리인 PyMilvus에 임베딩이 가능한 모듈(임베딩 모델)이 있음. <br>
+즉, ** Milvus 내에서 자체 임베딩**이 가능
 
 <br>
 
 ### 장점
+- Embedding Pipeline 기능을 통해 직접 모델 로드/관리 할 필요 없음 <br>
 - AWS에 별도의 임베딩용 Lambda나 서버를 올릴 필요가 없어 아키텍처가 단순화 <br>
 - 관리 포인트 단순화 <br>
 
@@ -28,8 +21,8 @@
 ## 2. 기존 방식이 더 나은 경우
 
 1. 자원 격리: 임베딩 연산이 많아질 경우 Milvus DB 서버의 CPU 점유율이 올라가 DB 본연의 검색 성능이 떨어질 수 있음 <br>
-2. 커스텀 로직: 텍스트 임베딩 전 전처리(예: 불용어 제거, 키워드 추출 등)가 복잡하다면, 별도의 FastAPI 서버(AI Orchestrator)에서 처리하는 게 더 유연 <br>
-- 이건 전처리를 내가 FastAPI에서 해서 밀버스로 쏴주면 되는거 아닌가?
+2. 커스텀 로직: 텍스트 임베딩 전 전처리(예: 불용어 제거, 키워드 추출 등)가 복잡하다면, 별도의 FastAPI 서버(AI Orchestrator)에서 처리하는 게 더 유연 
+-> 단, 이건 전처리를 내가 FastAPI에서 해서 밀버스로 쏴주면 해결되는 문제임...
 
 <br>
 
@@ -80,9 +73,46 @@
 
 
 ## 결정
-### Milvus와 내장 임베딩 모델을 사용. "임베딩 -> VectorDB 저장" 과정을 모두 Milvus에게 맞긴다.
+### Milvus 사용 확정
+
+
+---
+# 임베딩 모델
+기존의 고려한 모델보다 CLIP이 더 성능면에서 좋고, 그렇다고 서버에 부담이 생기는게 아니라서
+CLIP 으로 결정.
+
+- FastAPI 서버 안에서 라이브러리로 불러와서 함수처럼 쓸 수 있음. <br>
+- GPU 필요 없음. CPU로도 충분히 빠름.
+
+---
+# 임베딩 모델 위치
+> 방법 1) Fast API 내장 임베딩
+> 방법 2) Milvus 쪽에서 임베딩까지 처리.
+
+### 1. Fast API 에서 라이브러리로 불러와서 CLIP 사용
+라이브러리처럼 불러와서 사용
+
+**사유**
+모듈화 개념에 그게 더 적합함.
+
+
+### 2. Milvus에서 연동할 수 있는 CLIP을 사용
+- "임베딩 -> VectorDB 저장" 과정을 모두 Milvus에게 맞김
+
+**사유**
 - 임베딩 모델을 바꿀 필요성이 떨어진다고 생각.
 - fastapi 서버 내에 임베딩 모델을 적재하거나 AWS로 모델 서버를 따로 띄울 필요가 사라짐.
 - 신경 쓸 서버가 하나 줄음 => 관리 포인트를 줄일 수 있다!
 - 서비스 아키텍처 단순화
 
+
+CLIP 사용 시 최종 확인된 인터페이스 시퀀스 (벡터DB 저장 api, v3)
+
+1. Main Backend → AI Orchestrator: 데이터 전송
+2. AI Orchestrator → RunPod (VLM): 분석/검증 요청 (동기)
+3. AI Orchestrator → Main Backend: 응답 반환 (200 OK)
+4. [비동기 시작] 통합 문장 생성
+5. AI Orchestrator → CLIP (내부/외부): 벡터 추출
+6. AI Orchestrator → Milvus: {vector, post_id, user_id, price, item_summary} Insert 수행
+
+CLIP 어디에 둘지만 정하면 될 듯.
